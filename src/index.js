@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import makeWASocket, { DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion, Browsers } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, useMultiFileAuthState, fetchLatestWaWebVersion, Browsers } from '@whiskeysockets/baileys';
 import P from 'pino';
 import fs from 'node:fs/promises';
 import config from './config.js';
@@ -184,11 +184,12 @@ async function startBot() {
   await fs.mkdir(config.connection.authDir, { recursive: true });
   commands = await loadCommands();
   const { state, saveCreds } = await useMultiFileAuthState(config.connection.authDir);
-  const { version } = await fetchLatestBaileysVersion();
+  const { version, isLatest } = await fetchLatestWaWebVersion();
+  if (!isLatest) logInfo('⚠️ VERSÃO AO VIVO INDISPONÍVEL', ['O Baileys usará a versão de fallback incluída na biblioteca.']);
   const messageCache = new Map();
   const mutedFloodState = new Map();
   let scheduleTimer = null;
-  const sock = makeWASocket({ version, auth: state, logger, printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, keepAliveIntervalMs: 20000, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 60000, retryRequestDelayMs: 250, maxMsgRetryCount: 3, getMessage: async key => messageCache.get(key.id)?.message || undefined });
+  const sock = makeWASocket({ version, auth: state, logger, printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, keepAliveIntervalMs: 20000, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 60000, retryRequestDelayMs: 250, maxMsgRetryCount: 3, shouldSyncHistoryMessage: () => false, getMessage: async key => messageCache.get(key.id)?.message || undefined });
   sock.ev.on('creds.update', saveCreds);
   const pairingPhone = normalizePhone(config.connection.pairingPhone);
   let pairingRequested = false;
@@ -215,10 +216,10 @@ async function startBot() {
 
   logInfo(`🚀 ${config.bot.name} iniciando`, [`📦 ${commands.size} comandos carregados`, `🗃️ Banco: ${process.env.DATABASE_PATH || './data/togi.sqlite'}`, '🛡️ Anti-palavrão: DESATIVADO']);
 
-  // O código é solicitado somente quando o Baileys emite o QR,
-  // indicando que o fluxo de pareamento do WebSocket já foi iniciado.
+  // O fluxo oficial permite solicitar o pairing assim que o socket inicia.
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if (!state.creds.registered && pairingPhone && !pairingRequested && !connectionClosed && Boolean(qr)) {
+    if (!state.creds.registered && pairingPhone && !pairingRequested && !connectionClosed &&
+        (connection === 'connecting' || Boolean(qr))) {
       void requestPairingIfNeeded();
     }
     if (connection === 'open') { reconnectAttempts = 0; logInfo('🟢 TOGI CONECTADO', [`🤖 ${config.bot.name}`, `📦 ${commands.size} comandos disponíveis`]); if (!scheduleTimer) { scheduleTimer = setInterval(() => processGroupSchedules(sock), 60000); scheduleTimer.unref?.(); processGroupSchedules(sock).catch(() => {}); } }
