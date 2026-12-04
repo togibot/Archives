@@ -188,7 +188,7 @@ async function startBot() {
   const messageCache = new Map();
   const mutedFloodState = new Map();
   let scheduleTimer = null;
-  const sock = makeWASocket({ version, auth: state, logger, printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, keepAliveIntervalMs: 20000, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 60000, retryRequestDelayMs: 250, maxMsgRetryCount: 3, shouldSyncHistoryMessage: () => false, getMessage: async key => messageCache.get(key.id)?.message || undefined });
+  const sock = makeWASocket({ version, auth: state, logger, printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, keepAliveIntervalMs: 20000, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 60000, retryRequestDelayMs: 250, maxMsgRetryCount: 3, getMessage: async key => messageCache.get(key.id)?.message || undefined });
   sock.ev.on('creds.update', saveCreds);
   const pairingPhone = normalizePhone(config.connection.pairingPhone);
   let pairingRequested = false;
@@ -198,9 +198,9 @@ async function startBot() {
     if (state.creds.registered || !pairingPhone || pairingRequested || connectionClosed) return;
     pairingRequested = true;
     try {
-      // O evento "connecting" já indica que o socket foi iniciado. Não atrasar
-      // a solicitação: em conexões instáveis o socket pode fechar antes do timer.
-      const code = await withTimeout(sock.requestPairingCode(pairingPhone), 20000, 'Solicitação do pairing code');
+      // O pairing só é solicitado após o evento QR: nesse ponto o WebSocket
+      // já concluiu a abertura e o servidor iniciou o fluxo de pareamento.
+      const code = await withTimeout(sock.requestPairingCode(pairingPhone), 30000, 'Solicitação do pairing code');
       if (connectionClosed) return;
       logInfo('🔐 TOGI BOT — PAIRING CODE', [
         `📱 Número: +${pairingPhone}`,
@@ -215,11 +215,10 @@ async function startBot() {
 
   logInfo(`🚀 ${config.bot.name} iniciando`, [`📦 ${commands.size} comandos carregados`, `🗃️ Banco: ${process.env.DATABASE_PATH || './data/togi.sqlite'}`, '🛡️ Anti-palavrão: DESATIVADO']);
 
-  // Solicita o código somente quando o socket já iniciou a conexão.
-  // Pedir antes do evento "connecting" pode gerar um código rejeitado pelo WhatsApp.
+  // O código é solicitado somente quando o Baileys emite o QR,
+  // indicando que o fluxo de pareamento do WebSocket já foi iniciado.
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if (!state.creds.registered && pairingPhone && !pairingRequested && !connectionClosed &&
-        (connection === 'connecting' || Boolean(qr))) {
+    if (!state.creds.registered && pairingPhone && !pairingRequested && !connectionClosed && Boolean(qr)) {
       void requestPairingIfNeeded();
     }
     if (connection === 'open') { reconnectAttempts = 0; logInfo('🟢 TOGI CONECTADO', [`🤖 ${config.bot.name}`, `📦 ${commands.size} comandos disponíveis`]); if (!scheduleTimer) { scheduleTimer = setInterval(() => processGroupSchedules(sock), 60000); scheduleTimer.unref?.(); processGroupSchedules(sock).catch(() => {}); } }
@@ -227,10 +226,12 @@ async function startBot() {
       connectionClosed = true;
       if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
       const statusCode = lastDisconnect?.error?.output?.statusCode;
-      const loggedOut = statusCode === DisconnectReason.loggedOut;
+      // Um 401 antes do primeiro pareamento não significa sessão registrada inválida.
+      const loggedOut = state.creds.registered && statusCode === DisconnectReason.loggedOut;
       logError('🔌 CONEXÃO ENCERRADA', [
         `📡 Código: ${statusCode ?? 'desconhecido'}`,
         `📄 Motivo: ${lastDisconnect?.error?.message || 'não informado'}`,
+        `📋 Detalhe remoto: ${JSON.stringify(lastDisconnect?.error?.data || lastDisconnect?.error?.output?.payload || {})}`,
         `🔁 Reinício limpo: ${loggedOut ? 'NÃO — sessão precisa parear' : 'SIM'}`
       ]);
 
