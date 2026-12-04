@@ -199,8 +199,7 @@ async function startBot() {
     if (state.creds.registered || !pairingPhone || pairingRequested || connectionClosed) return;
     pairingRequested = true;
     try {
-      // O pairing só é solicitado após o evento QR: nesse ponto o WebSocket
-      // já concluiu a abertura e o servidor iniciou o fluxo de pareamento.
+      // Solicita o código assim que o socket inicia, conforme o fluxo oficial do Baileys.
       const code = await withTimeout(sock.requestPairingCode(pairingPhone), 30000, 'Solicitação do pairing code');
       if (connectionClosed) return;
       logInfo('🔐 TOGI BOT — PAIRING CODE', [
